@@ -448,8 +448,9 @@ def run_recipe_alignment_pipeline(
             )
 
     # Step 4: Strands Agent + Amazon Bedrock Nova Pro alignment
+    step4 = "4. Multimodal Agent Alignment"
     trace.running(
-        "4. Strands Multimodal Agent",
+        step4,
         f"Strands Agents + Bedrock ({settings.bedrock_model_id})",
         f"Watching the video around {len(vague_cues)} vague cues to measure what Dadi actually did…",
     )
@@ -459,11 +460,16 @@ def run_recipe_alignment_pipeline(
         from strands import Agent
         from strands.models.bedrock import BedrockModel
 
+        from .agent_hooks import ToolTraceHook
+
         if req.video_s3_uri:
             model = BedrockModel(model_id=settings.bedrock_model_id, region_name=settings.aws_region)
+            tool_hook = ToolTraceHook(trace)
             strands_agent = Agent(
                 model=model,
                 tools=[analyze_cooking_visuals_tool],
+                hooks=[tool_hook],
+                callback_handler=None,
                 system_prompt=(
                     "You are a multimodal culinary video analyst. Always call "
                     "analyze_cooking_visuals_tool to inspect the S3 video before producing final JSON."
@@ -485,15 +491,27 @@ def run_recipe_alignment_pipeline(
             services_used.extend(["Strands Agents", f"Amazon Bedrock ({settings.bedrock_model_id})"])
             trace.append(
                 AgentTraceEvent(
-                    step="4. Strands Multimodal Agent",
+                    step=step4,
                     service=f"Strands Agents + Bedrock ({settings.bedrock_model_id})",
                     status="completed",
                     duration_ms=int((time.perf_counter() - t1) * 1000),
-                    summary="Strands Agent inspected S3 video segments and aligned Hinglish audio with gestures.",
+                    summary=(
+                        f"Agent made {tool_hook.calls} tool call(s), then aligned the Hinglish audio with "
+                        f"what it saw into {len(parsed_recipe.get('steps', []))} measured steps."
+                    ),
                 )
             )
-    except Exception:
+    except Exception as exc:
         used_strands = False
+        trace.append(
+            AgentTraceEvent(
+                step="4a. Strands Agent",
+                service="Strands Agents",
+                status="error",
+                duration_ms=int((time.perf_counter() - t1) * 1000),
+                summary=f"Agent run failed ({type(exc).__name__}: {str(exc)[:160]}); falling back to one Bedrock call.",
+            )
+        )
 
     if not used_strands:
         t2 = time.perf_counter()
@@ -516,7 +534,7 @@ def run_recipe_alignment_pipeline(
         services_used.append(f"Amazon Bedrock ({settings.bedrock_model_id})")
         trace.append(
             AgentTraceEvent(
-                step="4. Multimodal Audio-Visual Alignment",
+                step=step4,
                 service=f"Amazon Bedrock ({settings.bedrock_model_id})",
                 status="completed",
                 duration_ms=int((time.perf_counter() - t2) * 1000),
