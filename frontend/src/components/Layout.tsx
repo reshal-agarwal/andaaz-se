@@ -143,7 +143,7 @@ export const Layout: React.FC<Props> = ({ route, showDeveloper, children }) => {
             <span className="absolute inset-0 animate-ping rounded-full bg-amber-400" />
             <span className="relative h-2 w-2 rounded-full bg-amber-500" />
           </span>
-          Sample mode: results use a ready-made example recipe.
+          Sample mode: typed words get standard measures; videos show the sample recipe.
         </p>
       )}
       <p className="px-5 pb-5 pt-2 font-[family-name:var(--font-hand)] text-sm leading-snug text-[#8A5A44]">
