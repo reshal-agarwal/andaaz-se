@@ -10,7 +10,9 @@ from app.schemas import AnalyzeVideoRequest
 
 LIVE = Settings(use_mock_aws=False, aws_access_key_id="k", aws_secret_access_key="s")
 RECIPE_JSON = json.dumps(
-    {"dish_name": "Halwa", "ingredients": [], "steps": [{"title": "Ghee", "start_sec": 0, "end_sec": 5}]}
+    {"dish_name": "Halwa", "ingredients": [], "steps": [{"title": "Ghee", "start_sec": 0, "end_sec": 5,
+                                                  "measure_basis": "seen_in_video", "evidence_sec": "3.5"},
+                                                 {"title": "Milk", "measure_basis": "made-up"}]}
 )
 
 
@@ -46,6 +48,8 @@ def test_agent_failure_is_reported_and_falls_back(monkeypatch):
     step4 = [e for e in recipe.agent_trace if e.step.startswith("4. ")]
     assert step4 and step4[0].status == "completed"
     assert events[-1].step == "5. Persist Recipe Vault"
+    assert recipe.steps[0].measure_basis == "seen_in_video" and recipe.steps[0].evidence_sec == 3.5
+    assert recipe.steps[1].measure_basis == "estimated" and recipe.steps[1].evidence_sec is None
 
 
 def test_tool_trace_hook_records_calls():

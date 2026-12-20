@@ -78,7 +78,9 @@ into a foolproof recipe for a complete first-timer.
 CRITICAL RULES:
 1. Never leave vague quantities like "thoda sa", "andaaz se", or "ek chutki" untranslated. Use the visual actions (spoon/katori pours, pinches, pan coverage) to convert every vague cue into exact tablespoons, cups, grams, or milliliters.
 2. Preserve the critical visual checkpoints (e.g., how the carrots look before milk goes in, moisture evaporation, ghee separation at the pan edges).
-3. Output ONLY valid JSON matching this exact schema:
+3. Be honest about evidence: use measure_basis "seen_in_video" only when you actually watched the pour,
+   pinch or food state, and set evidence_sec to that moment; "heard" if Dadi said a number; otherwise "estimated".
+4. Output ONLY valid JSON matching this exact schema:
 {
   "dish_name": "string",
   "subtitle": "string",
@@ -106,7 +108,9 @@ CRITICAL RULES:
       "visual_doneness_cue": "string",
       "beginner_warning": "string or null",
       "heat_level": "Low | Medium-Low | Medium | Medium-High | High",
-      "estimated_duration_min": 5
+      "estimated_duration_min": 5,
+      "measure_basis": "seen_in_video | heard | estimated",
+      "evidence_sec": 12.5
     }
   ]
 }
@@ -182,6 +186,13 @@ def get_vault_recipe_by_id(recipe_id: str, settings: Settings) -> RecipeResult |
     return entry[1] if entry else None
 
 
+def _float_or_none(value: Any) -> float | None:
+    try:
+        return float(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
 def _build_recipe_from_llm_json(
     parsed: dict[str, Any],
     *,
@@ -199,6 +210,7 @@ def _build_recipe_from_llm_json(
     for idx, step_raw in enumerate(parsed.get("steps", []), start=1):
         start_s = float(step_raw.get("start_sec", (idx - 1) * 15.0))
         end_s = float(step_raw.get("end_sec", start_s + 15.0))
+        basis = step_raw.get("measure_basis")
         heat = step_raw.get("heat_level", "Medium")
         if heat not in {"Low", "Medium-Low", "Medium", "Medium-High", "High"}:
             heat = "Medium"
@@ -217,6 +229,8 @@ def _build_recipe_from_llm_json(
                 beginner_warning=step_raw.get("beginner_warning"),
                 heat_level=heat,  # type: ignore[arg-type]
                 estimated_duration_min=int(step_raw.get("estimated_duration_min", 5)),
+                measure_basis=basis if basis in {"seen_in_video", "heard"} else "estimated",  # type: ignore[arg-type]
+                evidence_sec=_float_or_none(step_raw.get("evidence_sec")),
             )
         )
 

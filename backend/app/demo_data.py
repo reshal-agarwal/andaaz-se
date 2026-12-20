@@ -94,6 +94,8 @@ def get_demo_recipe() -> RecipeResult:
             visual_doneness_cue="Ghee melts completely and shows faint ripples (no smoke).",
             beginner_warning="If ghee smokes, flame is too high—lower to Medium immediately.",
             heat_level="Medium",
+            measure_basis="seen_in_video",
+            evidence_sec=7.2,
             estimated_duration_min=2,
         ),
         AlignedStep(
@@ -109,6 +111,8 @@ def get_demo_recipe() -> RecipeResult:
             visual_doneness_cue="Carrots shrink by ~1/3, look glossy with ghee, and shift from matte pink-red to vibrant vermilion-orange.",
             beginner_warning="NEVER rush milk here! Adding milk to watery carrots causes curdling and boiled-vegetable taste.",
             heat_level="Medium-High",
+            measure_basis="seen_in_video",
+            evidence_sec=24.5,
             estimated_duration_min=9,
         ),
         AlignedStep(
@@ -124,6 +128,8 @@ def get_demo_recipe() -> RecipeResult:
             visual_doneness_cue="Milk bubbles steadily around edges and slowly reduces into thick white granules (instant khoya/mawa) over 18–22 minutes.",
             beginner_warning="Scrape milk solids off the kadhai walls back into the mixture so they don't burn.",
             heat_level="Medium",
+            measure_basis="seen_in_video",
+            evidence_sec=45.2,
             estimated_duration_min=20,
         ),
         AlignedStep(
@@ -139,6 +145,8 @@ def get_demo_recipe() -> RecipeResult:
             visual_doneness_cue="Sugar melts into syrup and then re-thickens; halwa becomes rich, dark brick-red and glossy.",
             beginner_warning="Expect the halwa to look watery again right after adding sugar—keep stirring; it will tighten up in 5 minutes.",
             heat_level="Medium-Low",
+            measure_basis="seen_in_video",
+            evidence_sec=67.2,
             estimated_duration_min=7,
         ),
         AlignedStep(
@@ -154,6 +162,8 @@ def get_demo_recipe() -> RecipeResult:
             visual_doneness_cue="Zero watery liquid at pan edges; faint golden ghee sheen + cohesive glossy mound.",
             beginner_warning="Turn off heat as soon as edges glisten—overcooking makes sugar chewy.",
             heat_level="Low",
+            measure_basis="seen_in_video",
+            evidence_sec=86.8,
             estimated_duration_min=3,
         ),
     ]
