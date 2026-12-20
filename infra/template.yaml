@@ -11,6 +11,10 @@ Parameters:
   BedrockModelId:
     Type: String
     Default: us.amazon.nova-pro-v1:0
+  FrontendOrigin:
+    Type: String
+    Default: http://localhost:5173
+    Description: Amplify app URL, e.g. https://main.d123.amplifyapp.com
 
 Resources:
   KitchenMediaBucket:
@@ -45,12 +49,27 @@ Resources:
     Type: AWS::Serverless::Function
     Properties:
       CodeUri: ../backend
+      # FastAPI runs unchanged behind the AWS Lambda Web Adapter; run.sh starts uvicorn.
       Handler: run.sh
       Runtime: python3.12
+      Architectures: [x86_64]
       MemorySize: 1024
-      Timeout: 120
+      Timeout: 600  # Transcribe + agent on a 3-min video; progress is streamed, so no gateway limit
+      Layers:
+        - !Sub arn:aws:lambda:${AWS::Region}:753240598075:layer:LambdaAdapterLayerX86:30
+      FunctionUrlConfig:
+        AuthType: NONE
+        InvokeMode: RESPONSE_STREAM
+        Cors:
+          AllowOrigins: [!Ref FrontendOrigin]
+          AllowMethods: ['*']
+          AllowHeaders: ['content-type']
       Environment:
         Variables:
+          AWS_LAMBDA_EXEC_WRAPPER: /opt/bootstrap
+          AWS_LWA_INVOKE_MODE: response_stream
+          PORT: '8080'
+          FRONTEND_ORIGIN: !Ref FrontendOrigin
           USE_MOCK_AWS: 'false'
           S3_BUCKET_NAME: !Ref KitchenMediaBucket
           DYNAMODB_TABLE_NAME: !Ref RecipeVaultTable
@@ -72,14 +91,11 @@ Resources:
                 - polly:SynthesizeSpeech
                 - translate:TranslateText
               Resource: '*'
-      Events:
-        ProxyApi:
-          Type: HttpApi
-          Properties:
-            Path: /{proxy+}
-            Method: ANY
 
 Outputs:
+  ApiUrl:
+    Description: Set VITE_API_BASE to this URL + "api" in Amplify
+    Value: !GetAtt AndaazSeApiFunctionUrl.FunctionUrl
   MediaBucketName:
     Value: !Ref KitchenMediaBucket
   RecipeVaultTableName:

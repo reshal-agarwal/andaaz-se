@@ -37,7 +37,20 @@ class Settings(BaseSettings):
 
     @property
     def has_aws_credentials(self) -> bool:
-        return bool(self.aws_access_key_id.strip() and self.aws_secret_access_key.strip())
+        """Static keys from .env, or any default-chain credentials (IAM role on Lambda, ~/.aws)."""
+        if self.aws_access_key_id.strip() and self.aws_secret_access_key.strip():
+            return True
+        return _default_chain_has_credentials()
+
+
+@lru_cache
+def _default_chain_has_credentials() -> bool:
+    try:
+        import boto3
+
+        return boto3.Session().get_credentials() is not None
+    except Exception:
+        return False
 
 
 @lru_cache

@@ -11,7 +11,8 @@ import type {
   SpeakStepResponse,
 } from "./types";
 
-const API_BASE = "/api";
+// Local dev uses the Vite proxy; a deployed build points at the Lambda Function URL.
+const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined)?.replace(/\/$/, "") || "/api";
 
 export async function fetchAwsStatus(): Promise<AwsStatus> {
   const res = await fetch(`${API_BASE}/aws-status`);
