@@ -33,6 +33,10 @@ class AlignedStep(BaseModel):
     heat_level: Literal["Low", "Medium-Low", "Medium", "Medium-High", "High"] = "Medium"
     estimated_duration_min: int = 5
     frame_preview_url: Optional[str] = None
+    # Where the exact measure came from, so a cook knows how much to trust it:
+    # seen_in_video (watched the pour/state), heard (Dadi said a number), estimated (kitchen convention).
+    measure_basis: Literal["seen_in_video", "heard", "estimated"] = "estimated"
+    evidence_sec: Optional[float] = None  # moment in the video that backs the measure
 
 
 class IngredientItem(BaseModel):

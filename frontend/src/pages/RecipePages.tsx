@@ -7,6 +7,8 @@ import {
   Clock,
   Languages,
   MessageCircleQuestion,
+  Mic,
+  MicOff,
   Send,
   Share2,
   Sparkles,
@@ -15,11 +17,13 @@ import {
 } from "lucide-react";
 import { askKitchenAssistant } from "../api";
 import { useSpeaker } from "../speech";
+import { useVoiceCommands, voiceCommandsSupported } from "../voiceCommands";
 import { DEMO_RECIPE_ID, useApp } from "../AppState";
 import { navigate } from "../router";
-import type { AskKitchenResponse } from "../types";
+import type { AlignedStep, AskKitchenResponse } from "../types";
 import { Card, PageHeader } from "../components/Layout";
 import { AndaazDecoderCards } from "../components/AndaazDecoderCards";
+import { BeforeAfterStrip } from "../components/BeforeAfterStrip";
 import { SyncedTimelinePlayer } from "../components/SyncedTimelinePlayer";
 import { ErrorBanner, PrimaryButton, SecondaryButton } from "./shared";
 import { CountUp, Reveal, Tilt, fireConfetti } from "../components/Motion";
@@ -127,6 +131,8 @@ export const RecipePage: React.FC = () => {
         ))}
       </div>
 
+      <BeforeAfterStrip steps={recipe.steps} activeStep={activeStep} onSelectStep={setActiveStep} />
+
       <div className="space-y-6">
         <SyncedTimelinePlayer
           steps={recipe.steps}
@@ -153,15 +159,29 @@ export const RecipePage: React.FC = () => {
 export const CookPage: React.FC = () => {
   const { recipe, activeStep, setActiveStep, language } = useApp();
   const { speak: say, stop, speaking } = useSpeaker();
-  if (!recipe) return <NoRecipeYet />;
-
-  const step = recipe.steps.find((s) => s.step_number === activeStep) ?? recipe.steps[0];
-  const total = recipe.steps.length;
-  const speak = () =>
-    void say(
-      [`Step ${step.step_number}. ${step.exact_translation}. Ready when: ${step.visual_doneness_cue}`],
-      language === "hi" ? "hi-IN" : "en-IN"
-    );
+  const [handsFree, setHandsFree] = useState(false);
+  const step = recipe ? recipe.steps.find((s) => s.step_number === activeStep) ?? recipe.steps[0] : null;
+  const total = recipe?.steps.length ?? 0;
+  const lang = language === "hi" ? "hi-IN" : "en-IN";
+  const sayStep = (s: AlignedStep) =>
+    void say([`Step ${s.step_number}. ${s.exact_translation}. Ready when: ${s.visual_doneness_cue}`], lang);
+  const speak = () => step && sayStep(step);
+  const goTo = (n: number) => {
+    const next = recipe?.steps.find((s) => s.step_number === n);
+    if (!next) return;
+    setActiveStep(n);
+    if (handsFree) sayStep(next);
+  };
+  const { heard, error: micError } = useVoiceCommands(handsFree, speaking, (cmd) => {
+    if (!step) return;
+    if (cmd === "next") goTo(step.step_number + 1);
+    else if (cmd === "previous") goTo(step.step_number - 1);
+    else if (cmd === "repeat") sayStep(step);
+    else if (cmd === "howMuch") void say([step.exact_translation], lang);
+    else if (cmd === "readyWhen") void say([`Ready when: ${step.visual_doneness_cue}`], lang);
+    else stop();
+  });
+  if (!recipe || !step) return <NoRecipeYet />;
 
   return (
     <>
@@ -176,11 +196,37 @@ export const CookPage: React.FC = () => {
           <span className="text-sm font-bold uppercase tracking-wide text-[#2E6F40]">
             Step {step.step_number} of {total} · {step.heat_level} heat · about {step.estimated_duration_min} min
           </span>
-          <SecondaryButton onClick={speaking ? stop : speak} className="px-4 py-2">
-            <Volume2 className="h-4 w-4" />
-            {speaking ? "Stop" : "Read aloud"}
-          </SecondaryButton>
+          <div className="flex flex-wrap gap-2">
+            {voiceCommandsSupported() && (
+              <SecondaryButton
+                aria-pressed={handsFree}
+                onClick={() => {
+                  setHandsFree((on) => !on);
+                  if (!handsFree) speak();
+                }}
+                className={`px-4 py-2 ${handsFree ? "border-[#2E6F40] bg-[#EFFAF2] text-[#1B4326]" : ""}`}
+              >
+                {handsFree ? <Mic className="h-4 w-4 animate-pulse text-[#2E6F40]" /> : <MicOff className="h-4 w-4" />}
+                {handsFree ? "Listening" : "Hands-free"}
+              </SecondaryButton>
+            )}
+            <SecondaryButton onClick={speaking ? stop : speak} className="px-4 py-2">
+              <Volume2 className="h-4 w-4" />
+              {speaking ? "Stop" : "Read aloud"}
+            </SecondaryButton>
+          </div>
         </div>
+        {handsFree && (
+          <p className="mt-3 rounded-xl bg-[#F8EFE6] px-3 py-2 text-sm text-[#6B564B]">
+            {micError ?? (
+              <>
+                Say <strong>&ldquo;next&rdquo;</strong>, <strong>&ldquo;repeat&rdquo;</strong>, <strong>&ldquo;kitna?&rdquo;</strong>,{" "}
+                <strong>&ldquo;kab tak?&rdquo;</strong> or <strong>&ldquo;back&rdquo;</strong>.
+                {heard && <span className="ml-2 italic">Heard: &ldquo;{heard}&rdquo;</span>}
+              </>
+            )}
+          </p>
+        )}
         <div key={step.step_number} className="mt-6 grid animate-page items-center gap-6 md:grid-cols-[1fr_260px]">
           <p className="text-2xl font-bold leading-snug text-[#1B4326] sm:text-3xl">{step.exact_translation}</p>
           <StepScene text={`${step.title} ${step.exact_translation}`} index={step.step_number - 1} className="hidden aspect-square rounded-3xl md:block" />
@@ -195,11 +241,11 @@ export const CookPage: React.FC = () => {
         )}
         <p className="mt-5 text-sm italic text-[#6B564B]">Dadi said: &ldquo;{step.what_dadi_said}&rdquo;</p>
         <div className="mt-8 flex items-center justify-between gap-3">
-          <SecondaryButton disabled={step.step_number <= 1} onClick={() => setActiveStep(step.step_number - 1)}>
+          <SecondaryButton disabled={step.step_number <= 1} onClick={() => goTo(step.step_number - 1)}>
             <ChevronLeft className="h-4 w-4" /> Previous
           </SecondaryButton>
           {step.step_number < total ? (
-            <PrimaryButton onClick={() => setActiveStep(step.step_number + 1)}>
+            <PrimaryButton onClick={() => goTo(step.step_number + 1)}>
               Next step <ChevronRight className="h-4 w-4" />
             </PrimaryButton>
           ) : (

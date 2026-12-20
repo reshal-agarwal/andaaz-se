@@ -6,7 +6,7 @@ import json
 import time
 import uuid
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
 
 from .aws_clients import (
     converse_bedrock_multimodal,
@@ -20,6 +20,7 @@ from .aws_clients import (
     upload_bytes_to_s3,
 )
 from .config import Settings
+from .andaaz_lookup import convert_cue
 from .demo_data import get_demo_recipe
 from .schemas import (
     AgentTraceEvent,
@@ -43,6 +44,29 @@ from .tools.transcribe_tool import (
 )
 from .tools.vision_tool import analyze_cooking_visuals_tool, decode_base64_frames
 
+TraceCallback = Callable[[AgentTraceEvent], None]
+
+
+class _TraceLog(list):  # type: ignore[type-arg]
+    """A trace list that also streams every appended event to the caller (for live progress)."""
+
+    def __init__(self, on_event: TraceCallback | None = None) -> None:
+        super().__init__()
+        self._on_event = on_event
+
+    def append(self, event: AgentTraceEvent) -> None:  # type: ignore[override]
+        super().append(event)
+        self.emit(event)
+
+    def emit(self, event: AgentTraceEvent) -> None:
+        if self._on_event:
+            self._on_event(event)
+
+    def running(self, step: str, service: str, summary: str) -> None:
+        """Announce a slow stage before it starts; not stored in the final trace."""
+        self.emit(AgentTraceEvent(step=step, service=service, status="running", duration_ms=0, summary=summary))
+
+
 # In-memory fallback vault when USE_MOCK_AWS=true (mirrors Amazon DynamoDB)
 _MOCK_RECIPE_VAULT: dict[str, tuple[str, RecipeResult]] = {}
 
@@ -54,7 +78,9 @@ into a foolproof recipe for a complete first-timer.
 CRITICAL RULES:
 1. Never leave vague quantities like "thoda sa", "andaaz se", or "ek chutki" untranslated. Use the visual actions (spoon/katori pours, pinches, pan coverage) to convert every vague cue into exact tablespoons, cups, grams, or milliliters.
 2. Preserve the critical visual checkpoints (e.g., how the carrots look before milk goes in, moisture evaporation, ghee separation at the pan edges).
-3. Output ONLY valid JSON matching this exact schema:
+3. Be honest about evidence: use measure_basis "seen_in_video" only when you actually watched the pour,
+   pinch or food state, and set evidence_sec to that moment; "heard" if Dadi said a number; otherwise "estimated".
+4. Output ONLY valid JSON matching this exact schema:
 {
   "dish_name": "string",
   "subtitle": "string",
@@ -82,7 +108,9 @@ CRITICAL RULES:
       "visual_doneness_cue": "string",
       "beginner_warning": "string or null",
       "heat_level": "Low | Medium-Low | Medium | Medium-High | High",
-      "estimated_duration_min": 5
+      "estimated_duration_min": 5,
+      "measure_basis": "seen_in_video | heard | estimated",
+      "evidence_sec": 12.5
     }
   ]
 }
@@ -158,6 +186,13 @@ def get_vault_recipe_by_id(recipe_id: str, settings: Settings) -> RecipeResult |
     return entry[1] if entry else None
 
 
+def _float_or_none(value: Any) -> float | None:
+    try:
+        return float(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
 def _build_recipe_from_llm_json(
     parsed: dict[str, Any],
     *,
@@ -175,6 +210,7 @@ def _build_recipe_from_llm_json(
     for idx, step_raw in enumerate(parsed.get("steps", []), start=1):
         start_s = float(step_raw.get("start_sec", (idx - 1) * 15.0))
         end_s = float(step_raw.get("end_sec", start_s + 15.0))
+        basis = step_raw.get("measure_basis")
         heat = step_raw.get("heat_level", "Medium")
         if heat not in {"Low", "Medium-Low", "Medium", "Medium-High", "High"}:
             heat = "Medium"
@@ -193,6 +229,8 @@ def _build_recipe_from_llm_json(
                 beginner_warning=step_raw.get("beginner_warning"),
                 heat_level=heat,  # type: ignore[arg-type]
                 estimated_duration_min=int(step_raw.get("estimated_duration_min", 5)),
+                measure_basis=basis if basis in {"seen_in_video", "heard"} else "estimated",  # type: ignore[arg-type]
+                evidence_sec=_float_or_none(step_raw.get("evidence_sec")),
             )
         )
 
@@ -229,57 +267,65 @@ def _mock_custom_transcript_recipe(req: AnalyzeVideoRequest, settings: Settings)
     vague_cues = detect_vague_andaaz_cues(segments)
 
     steps: list[AlignedStep] = []
+    ingredients: list[IngredientItem] = []
+    seen_ingredients: set[str] = set()
     for idx, seg in enumerate(segments, start=1):
-        seg_cues = [c.phrase for c in vague_cues if c.start_sec == seg["start_sec"]]
-        cue_label = ", ".join(seg_cues) if seg_cues else None
+        seg_cues = [c for c in vague_cues if c.start_sec == seg["start_sec"]]
+        convs = [convert_cue(c.phrase, seg["text"]) for c in seg_cues]
+        qty_lines = [
+            f"{cv.ingredient or 'Use'}: {cv.exact_quantity} ({cv.metric}) for \"{cv.cue}\""
+            for cv in convs
+            if cv.exact_quantity
+        ]
+        doneness = next((cv.doneness_cue for cv in convs if cv.doneness_cue), None)
+        heat = next((cv.heat_level for cv in convs if cv.heat_level), "Medium")
+        for cv in convs:
+            if cv.ingredient and cv.exact_quantity and cv.ingredient not in seen_ingredients:
+                seen_ingredients.add(cv.ingredient)
+                ingredients.append(
+                    IngredientItem(
+                        name=cv.ingredient,
+                        dadi_phrase=cv.cue,
+                        exact_quantity=cv.exact_quantity,
+                        metric_grams_or_ml=cv.metric or "",
+                        prep_note="Standard home-kitchen conversion; a video lets the agent check Dadi's actual pour.",
+                    )
+                )
+        words = seg["text"].rstrip("।.!? ").split()
+        title = " ".join(words[:6]) + ("…" if len(words) > 6 else "")
         steps.append(
             AlignedStep(
                 step_number=idx,
-                title=f"Stage {idx}: Execute Spoken & Visual Cue",
+                title=title[:1].upper() + title[1:],
                 start_sec=seg["start_sec"],
                 end_sec=seg["end_sec"],
                 timestamp_label=f"{format_timestamp_mmss(seg['start_sec'])} – {format_timestamp_mmss(seg['end_sec'])}",
                 what_dadi_said=seg["text"],
-                vague_cue_detected=cue_label,
-                what_dadi_did_visually=(
-                    f"Frame inspection around {format_timestamp_mmss(seg['start_sec'])} resolved "
-                    f"'{cue_label}' by tracking spoon/hand movement and pan texture."
-                    if cue_label
-                    else "Continuous stirring and steady heat observed in uploaded video frames."
+                vague_cue_detected=", ".join(c.phrase for c in seg_cues) or None,
+                what_dadi_did_visually="No video yet: converted from her words only.",
+                exact_translation="; ".join(qty_lines) or seg["text"],
+                visual_doneness_cue=doneness or "Move on once this addition is fully mixed in.",
+                beginner_warning=(
+                    "Stir constantly and scrape the bottom; this stage catches easily." if doneness else None
                 ),
-                exact_translation=(
-                    f"Follow step precisely (measure '{cue_label}' cleanly with standard spoons/cups before proceeding)."
-                    if cue_label
-                    else seg["text"]
-                ),
-                visual_doneness_cue="Check color deepens and excess moisture evaporates before moving to next stage.",
-                beginner_warning="Keep flame at Medium if bottom starts catching.",
-                heat_level="Medium",
-                estimated_duration_min=5,
+                heat_level=heat,  # type: ignore[arg-type]
+                estimated_duration_min=8 if doneness else 3,
             )
         )
 
     recipe = RecipeResult(
         recipe_id=f"custom-{uuid.uuid4().hex[:8]}",
         dish_name=req.dish_hint or "Dadi's Home Recipe",
-        subtitle="Made from Dadi's own words. Measurements are estimates until you add a video.",
+        subtitle="Converted from Dadi's words with standard kitchen measures. Add a video to check them against her pours.",
         servings=4,
-        total_time_minutes=max(10, len(steps) * 5),
+        total_time_minutes=max(10, sum(st.estimated_duration_min for st in steps)),
         mode="mock",
         video_s3_uri=req.video_s3_uri,
         raw_transcript=req.custom_transcript,
         vague_cues_resolved=len(vague_cues),
-        detected_visual_objects=["Cooking Pan", "Spoon", "Ingredients (Mock Rekognition)"],
-        aws_services_used=["Amazon S3 (Mock)", "Amazon Transcribe (Mock)", "Strands Agents", "Amazon DynamoDB (Mock)"],
-        ingredients=[
-            IngredientItem(
-                name="Primary Base Ingredients (from commentary)",
-                dadi_phrase=vague_cues[0].phrase if vague_cues else "andaaz se",
-                exact_quantity="Connect live AWS Bedrock to auto-quantify from your video frames",
-                metric_grams_or_ml="Approx. 4 servings",
-                prep_note="Vague Hinglish phrase detector already flagged cues in your transcript!",
-            )
-        ],
+        detected_visual_objects=[],
+        aws_services_used=["Offline andaaz converter (sample mode)"],
+        ingredients=ingredients,
         steps=steps,
         agent_trace=[
             AgentTraceEvent(
@@ -290,11 +336,14 @@ def _mock_custom_transcript_recipe(req: AnalyzeVideoRequest, settings: Settings)
                 summary=f"Parsed {len(segments)} spoken segments and flagged {len(vague_cues)} vague cues.",
             ),
             AgentTraceEvent(
-                step="2. Multimodal Alignment & Vault",
-                service="Mock Bedrock + Rekognition + DynamoDB",
+                step="2. Phrase → Measurement Conversion",
+                service="Offline andaaz converter",
                 status="mocked",
-                duration_ms=120,
-                summary="Set USE_MOCK_AWS=false in .env to run S3, Transcribe, Rekognition, Bedrock Nova Pro & DynamoDB.",
+                duration_ms=5,
+                summary=(
+                    f"Converted cues into {len(ingredients)} measured ingredients from standard kitchen measures. "
+                    "With AWS on, the Strands agent checks them against the video."
+                ),
             ),
         ],
     )
@@ -302,7 +351,9 @@ def _mock_custom_transcript_recipe(req: AnalyzeVideoRequest, settings: Settings)
     return recipe
 
 
-def run_recipe_alignment_pipeline(req: AnalyzeVideoRequest, settings: Settings) -> RecipeResult:
+def run_recipe_alignment_pipeline(
+    req: AnalyzeVideoRequest, settings: Settings, on_event: TraceCallback | None = None
+) -> RecipeResult:
     """
     Execute the full Andaaz Se multi-AWS pipeline:
     1. Amazon S3 (video + uploaded keyframes)
@@ -312,14 +363,18 @@ def run_recipe_alignment_pipeline(req: AnalyzeVideoRequest, settings: Settings) 
     5. Amazon DynamoDB (persistent Family Recipe Vault)
     """
     if settings.use_mock_aws or req.use_demo:
-        return _mock_custom_transcript_recipe(req, settings)
+        result = _mock_custom_transcript_recipe(req, settings)
+        for ev in result.agent_trace:
+            if on_event:
+                on_event(ev)
+        return result
 
     if not settings.has_aws_credentials:
         raise RuntimeError(
             "USE_MOCK_AWS is false, but AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY are empty in .env."
         )
 
-    trace: list[AgentTraceEvent] = []
+    trace = _TraceLog(on_event)
     services_used: list[str] = ["Amazon S3"]
     frames_bytes = decode_base64_frames(req.captured_frames_base64)
     recipe_id = f"aws-{uuid.uuid4().hex[:8]}"
@@ -361,6 +416,9 @@ def run_recipe_alignment_pipeline(req: AnalyzeVideoRequest, settings: Settings) 
     else:
         if not req.video_s3_uri:
             raise ValueError("video_s3_uri is required for live AWS Transcribe pipeline.")
+        trace.running(
+            "2. Hinglish Speech-to-Text", "Amazon Transcribe (hi-IN + en-IN)", "Listening to Dadi's commentary…"
+        )
         transcribe_out = transcribe_cooking_video_tool(req.video_s3_uri)
         segments = transcribe_out["segments"]
         raw_transcript = transcribe_out["full_transcript"]
@@ -404,17 +462,28 @@ def run_recipe_alignment_pipeline(req: AnalyzeVideoRequest, settings: Settings) 
             )
 
     # Step 4: Strands Agent + Amazon Bedrock Nova Pro alignment
+    step4 = "4. Multimodal Agent Alignment"
+    trace.running(
+        step4,
+        f"Strands Agents + Bedrock ({settings.bedrock_model_id})",
+        f"Watching the video around {len(vague_cues)} vague cues to measure what Dadi actually did…",
+    )
     t1 = time.perf_counter()
     used_strands = False
     try:
         from strands import Agent
         from strands.models.bedrock import BedrockModel
 
+        from .agent_hooks import ToolTraceHook
+
         if req.video_s3_uri:
             model = BedrockModel(model_id=settings.bedrock_model_id, region_name=settings.aws_region)
+            tool_hook = ToolTraceHook(trace)
             strands_agent = Agent(
                 model=model,
                 tools=[analyze_cooking_visuals_tool],
+                hooks=[tool_hook],
+                callback_handler=None,
                 system_prompt=(
                     "You are a multimodal culinary video analyst. Always call "
                     "analyze_cooking_visuals_tool to inspect the S3 video before producing final JSON."
@@ -436,15 +505,27 @@ def run_recipe_alignment_pipeline(req: AnalyzeVideoRequest, settings: Settings) 
             services_used.extend(["Strands Agents", f"Amazon Bedrock ({settings.bedrock_model_id})"])
             trace.append(
                 AgentTraceEvent(
-                    step="4. Strands Multimodal Agent",
+                    step=step4,
                     service=f"Strands Agents + Bedrock ({settings.bedrock_model_id})",
                     status="completed",
                     duration_ms=int((time.perf_counter() - t1) * 1000),
-                    summary="Strands Agent inspected S3 video segments and aligned Hinglish audio with gestures.",
+                    summary=(
+                        f"Agent made {tool_hook.calls} tool call(s), then aligned the Hinglish audio with "
+                        f"what it saw into {len(parsed_recipe.get('steps', []))} measured steps."
+                    ),
                 )
             )
-    except Exception:
+    except Exception as exc:
         used_strands = False
+        trace.append(
+            AgentTraceEvent(
+                step="4a. Strands Agent",
+                service="Strands Agents",
+                status="error",
+                duration_ms=int((time.perf_counter() - t1) * 1000),
+                summary=f"Agent run failed ({type(exc).__name__}: {str(exc)[:160]}); falling back to one Bedrock call.",
+            )
+        )
 
     if not used_strands:
         t2 = time.perf_counter()
@@ -467,7 +548,7 @@ def run_recipe_alignment_pipeline(req: AnalyzeVideoRequest, settings: Settings) 
         services_used.append(f"Amazon Bedrock ({settings.bedrock_model_id})")
         trace.append(
             AgentTraceEvent(
-                step="4. Multimodal Audio-Visual Alignment",
+                step=step4,
                 service=f"Amazon Bedrock ({settings.bedrock_model_id})",
                 status="completed",
                 duration_ms=int((time.perf_counter() - t2) * 1000),
@@ -500,6 +581,7 @@ def run_recipe_alignment_pipeline(req: AnalyzeVideoRequest, settings: Settings) 
             summary=ddb_msg,
         )
     )
+    trace.emit(recipe.agent_trace[-1])
     return recipe
 
 

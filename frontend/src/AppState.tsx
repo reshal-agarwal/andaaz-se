@@ -12,7 +12,7 @@ import {
   uploadVideoToPresignedUrl,
 } from "./api";
 import { navigate } from "./router";
-import type { AwsStatus, ClipJob, NarrationResponse, RecipeResult, SavedRecipeSummary } from "./types";
+import type { AgentTraceEvent, AwsStatus, ClipJob, NarrationResponse, RecipeResult, SavedRecipeSummary } from "./types";
 
 export const DEMO_RECIPE_ID = "demo-dadi-gajar-halwa";
 
@@ -27,6 +27,8 @@ interface AppState {
   activeStep: number;
   setActiveStep: (n: number) => void;
   analyzing: boolean;
+  /** Pipeline stages streamed from the backend while a recipe is being made. */
+  liveTrace: AgentTraceEvent[];
   translating: boolean;
   /** Language the recipe is currently shown in (Amazon Translate code, "en" = original). */
   language: string;
@@ -69,6 +71,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [savedRecipes, setSavedRecipes] = useState<SavedRecipeSummary[]>([]);
   const [activeStep, setActiveStep] = useState(1);
   const [analyzing, setAnalyzing] = useState(false);
+  const [liveTrace, setLiveTrace] = useState<AgentTraceEvent[]>([]);
+  // A "running" marker is replaced in place by the finished event for the same step.
+  const pushTrace = useCallback((ev: AgentTraceEvent) => {
+    setLiveTrace((prev) => {
+      const i = prev.findIndex((p) => p.step === ev.step);
+      return i === -1 ? [...prev, ev] : prev.map((p, j) => (j === i ? ev : p));
+    });
+  }, []);
   const [translating, setTranslating] = useState(false);
   const [language, setLanguage] = useState("en");
   const [error, setError] = useState<string | null>(null);
@@ -133,6 +143,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setError(null);
       setNotice(null);
       setAnalyzing(true);
+      setLiveTrace([]);
       setUploadedVideoUrl(URL.createObjectURL(file));
       try {
         const frames = await extractVideoKeyframes(file, 6);
@@ -146,7 +157,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           video_s3_uri: uploadInfo.s3_uri,
           captured_frames_base64: frames,
           use_demo: uploadInfo.mock_mode,
-        });
+        }, pushTrace);
         showRecipe(result);
         await refreshVault();
         navigate("/recipe");
@@ -156,7 +167,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setAnalyzing(false);
       }
     },
-    [refreshVault, showRecipe]
+    [refreshVault, showRecipe, pushTrace]
   );
 
   const analyzeTranscript = useCallback(
@@ -164,6 +175,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setError(null);
       setNotice(null);
       setAnalyzing(true);
+      setLiveTrace([]);
       setUploadedVideoUrl(null);
       setCapturedFrames([]);
       try {
@@ -171,7 +183,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           dish_hint: dishHint,
           custom_transcript: transcript,
           use_demo: false,
-        });
+        }, pushTrace);
         showRecipe(result);
         await refreshVault();
         navigate("/recipe");
@@ -181,7 +193,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setAnalyzing(false);
       }
     },
-    [refreshVault, showRecipe]
+    [refreshVault, showRecipe, pushTrace]
   );
 
   const translate = useCallback(
@@ -249,6 +261,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       activeStep,
       setActiveStep,
       analyzing,
+      liveTrace,
       translating,
       language,
       error,
@@ -276,6 +289,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       savedRecipes,
       activeStep,
       analyzing,
+      liveTrace,
       translating,
       language,
       error,

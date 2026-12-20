@@ -4,7 +4,7 @@ import { speakStepPolly } from "./api";
 export type VoiceLang = "en-IN" | "hi-IN";
 
 /**
- * Reads text aloud with Amazon Polly (voice "Aditi", Indian English or Hindi).
+ * Reads text aloud with Amazon Polly (voice "Kajal", neural Hindi or Indian English).
  * When Polly isn't connected (sample mode) it falls back to the browser's own voice.
  * `speak` resolves when the audio has finished, so callers can play steps one after another.
  */

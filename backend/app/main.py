@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import json
+import queue
+import threading
 import uuid
+
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 from .agent import (
@@ -156,6 +161,37 @@ def analyze_video(req: AnalyzeVideoRequest) -> RecipeResult:
         return run_recipe_alignment_pipeline(req, s)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.post("/api/analyze/stream")
+def analyze_video_stream(req: AnalyzeVideoRequest) -> StreamingResponse:
+    """Same pipeline, streamed as NDJSON so the UI can show each stage live.
+
+    Lines are {"type": "trace", "event": ...}, then one {"type": "result", "recipe": ...}
+    or {"type": "error", "message": ...}. A long request with streamed progress avoids
+    API Gateway's 30 s limit when served from a Lambda Function URL (RESPONSE_STREAM).
+    """
+    s = get_settings()
+    events: queue.Queue[dict | None] = queue.Queue()
+
+    def work() -> None:
+        try:
+            recipe = run_recipe_alignment_pipeline(
+                req, s, on_event=lambda ev: events.put({"type": "trace", "event": ev.model_dump()})
+            )
+            events.put({"type": "result", "recipe": recipe.model_dump()})
+        except Exception as exc:  # surfaced to the user, never swallowed
+            events.put({"type": "error", "message": str(exc)})
+        finally:
+            events.put(None)
+
+    threading.Thread(target=work, daemon=True).start()
+
+    def lines():
+        while (item := events.get()) is not None:
+            yield json.dumps(item, ensure_ascii=False) + "\n"
+
+    return StreamingResponse(lines(), media_type="application/x-ndjson")
 
 
 @app.post("/api/translate", response_model=RecipeResult)

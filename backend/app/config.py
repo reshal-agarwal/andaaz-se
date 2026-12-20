@@ -20,7 +20,7 @@ class Settings(BaseSettings):
     nova_reel_model_id: str = "amazon.nova-reel-v1:1"
     transcribe_languages: str = "hi-IN,en-IN"
     dynamodb_table_name: str = "andaaz-se-recipes"
-    polly_voice_id: str = "Aditi"
+    polly_voice_id: str = "Kajal"
     sns_topic_arn: str = ""
     backend_port: int = 8000
     frontend_origin: str = "http://localhost:5173"
@@ -37,7 +37,20 @@ class Settings(BaseSettings):
 
     @property
     def has_aws_credentials(self) -> bool:
-        return bool(self.aws_access_key_id.strip() and self.aws_secret_access_key.strip())
+        """Static keys from .env, or any default-chain credentials (IAM role on Lambda, ~/.aws)."""
+        if self.aws_access_key_id.strip() and self.aws_secret_access_key.strip():
+            return True
+        return _default_chain_has_credentials()
+
+
+@lru_cache
+def _default_chain_has_credentials() -> bool:
+    try:
+        import boto3
+
+        return boto3.Session().get_credentials() is not None
+    except Exception:
+        return False
 
 
 @lru_cache

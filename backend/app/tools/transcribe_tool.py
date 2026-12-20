@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 import uuid
 from typing import Any
 
@@ -34,6 +35,33 @@ VAGUE_CUE_PATTERNS: list[tuple[str, str]] = [
     (r"\btez\s*aanch\b|\bdheemi\s*aanch\b|\bmadhyam\b", "heat_level"),
     (r"\bbhoon\w*\b|\bbhun\w*\b", "technique"),
     (r"\ba\s*little\s*bit\b|\bsome\b|\bas\s*needed\b|\buntil\s*done\b|\bto\s*taste\b", "quantity"),
+]
+
+# Amazon Transcribe hi-IN returns Hindi in Devanagari script, so the romanized patterns
+# above never fire on real audio. These mirror them. Text and patterns are NFC-normalized,
+# so nukta letters (ड़, ज़) match whether they arrive precomposed or decomposed.
+_DV = r"(?<![\u0900-\u097F])"  # Devanagari-aware word start (\b breaks on matras)
+DEVANAGARI_CUE_PATTERNS: list[tuple[str, str]] = [
+    (_DV + r"थोड़[ाीे]\s*स[ाीे]", "quantity"),
+    (_DV + r"(?:अंदा|अन्दा)(?:ज़|ज)\s*से", "quantity"),
+    (_DV + r"स्वाद(?:\s*अनुसार|ानुसार)", "quantity"),
+    (_DV + r"एक\s*चुटकी|" + _DV + r"चुटकी\s*भर", "quantity"),
+    (_DV + r"एक\s*मुट्ठी|" + _DV + r"मुट्ठी\s*भर", "quantity"),
+    (_DV + r"चम्मच", "quantity"),
+    (_DV + r"डूब\s*जा[एय]|" + _DV + r"डूबने\s*तक", "quantity"),
+    (_DV + r"हल्का\s*सा|" + _DV + r"ज़्यादा\s*मत", "quantity"),
+    (_DV + r"पानी\s*सूख[^\s।,.]*|" + _DV + r"सूख\s*न\s*जा[एय]", "visual_doneness"),
+    (_DV + r"रंग\b.*?(?:लाल|सुनहर[ाी]|भूर[ाी]|केसरिया)", "visual_doneness"),
+    (_DV + r"(?:मावा|खोया)\s*जैस[ाे]", "visual_doneness"),
+    (_DV + r"(?:घी|तेल)\s*छोड़[^\s।,.]*", "visual_doneness"),
+    (_DV + r"जब\s*तक|" + _DV + r"चमक", "timing"),
+    (_DV + r"(?:तेज़|तेज|धीमी|हल्की)\s*आ[ंँ]च|" + _DV + r"मध्यम", "heat_level"),
+    (_DV + r"भ[ूु]न[^\s।,.]*", "technique"),
+]
+
+_ALL_CUE_PATTERNS: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(unicodedata.normalize("NFC", pat), flags=re.IGNORECASE), cat)
+    for pat, cat in VAGUE_CUE_PATTERNS + DEVANAGARI_CUE_PATTERNS
 ]
 
 
@@ -110,11 +138,11 @@ def detect_vague_andaaz_cues(
     seen_keys: set[tuple[str, float]] = set()
 
     for seg in segments:
-        text = seg["text"]
+        text = unicodedata.normalize("NFC", seg["text"])
         start_sec = float(seg["start_sec"])
         end_sec = float(seg["end_sec"])
-        for pattern, category in VAGUE_CUE_PATTERNS:
-            for found in re.finditer(pattern, text, flags=re.IGNORECASE):
+        for pattern, category in _ALL_CUE_PATTERNS:
+            for found in pattern.finditer(text):
                 phrase = found.group(0).strip()
                 key = (phrase.lower(), round(start_sec, 1))
                 if key in seen_keys:

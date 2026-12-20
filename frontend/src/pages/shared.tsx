@@ -26,6 +26,7 @@ const STAGES = [
 /** Friendly progress screen while the backend works. Stages advance on a timer as a guide, not a measurement. */
 export const AnalyzingScreen: React.FC<{ fromVideo: boolean }> = ({ fromVideo }) => {
   const stages = fromVideo ? STAGES : STAGES.slice(1).filter((s) => !s.startsWith("Watching"));
+  const { liveTrace } = useApp();
   const [index, setIndex] = useState(0);
   useEffect(() => {
     const t = window.setInterval(() => setIndex((i) => Math.min(i + 1, stages.length - 1)), 4000);
@@ -43,20 +44,45 @@ export const AnalyzingScreen: React.FC<{ fromVideo: boolean }> = ({ fromVideo })
       </div>
       <h2 className="relative mt-4 text-2xl font-bold text-[#231915]">Dadi&apos;s recipe is on the stove…</h2>
       <p className="relative mt-1 text-sm text-[#6B564B]">This usually takes under a minute. Keep this page open.</p>
-      <ol className="relative mx-auto mt-6 max-w-sm space-y-2 text-left">
-        {stages.map((stage, i) => (
-          <li key={stage} className="flex items-center gap-2.5 text-sm transition-all duration-500" style={{ opacity: i <= index ? 1 : 0.55, transform: i === index ? "translateX(6px)" : "none" }}>
-            {i < index ? (
-              <CheckCircle2 className="h-4 w-4 shrink-0 text-[#2E6F40]" />
-            ) : i === index ? (
-              <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[#B83B1D]" />
-            ) : (
-              <span className="h-4 w-4 shrink-0 rounded-full border-2 border-[#E3D3C4]" />
-            )}
-            <span className={i <= index ? "font-semibold text-[#231915]" : "text-[#A08A7E]"}>{stage}</span>
-          </li>
-        ))}
-      </ol>
+      {liveTrace.length > 0 ? (
+        <ol className="relative mx-auto mt-6 max-w-md space-y-2.5 text-left">
+          {liveTrace.map((ev) => (
+            <li key={ev.step} className="flex items-start gap-2.5 text-sm animate-pop">
+              {ev.status === "running" ? (
+                <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-[#B83B1D]" />
+              ) : ev.status === "error" ? (
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" />
+              ) : (
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#2E6F40]" />
+              )}
+              <div className="min-w-0 flex-1">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="font-semibold text-[#231915]">{ev.step.replace(/^\d+\.\s*/, "")}</span>
+                  {ev.status !== "running" && (
+                    <span className="shrink-0 font-mono text-[11px] text-[#7B6256]">{(ev.duration_ms / 1000).toFixed(1)}s</span>
+                  )}
+                </div>
+                <p className="text-xs text-[#6B564B]">{ev.service}: {ev.summary}</p>
+              </div>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <ol className="relative mx-auto mt-6 max-w-sm space-y-2 text-left">
+          {stages.map((stage, i) => (
+            <li key={stage} className="flex items-center gap-2.5 text-sm transition-all duration-500" style={{ opacity: i <= index ? 1 : 0.55, transform: i === index ? "translateX(6px)" : "none" }}>
+              {i < index ? (
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-[#2E6F40]" />
+              ) : i === index ? (
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[#B83B1D]" />
+              ) : (
+                <span className="h-4 w-4 shrink-0 rounded-full border-2 border-[#E3D3C4]" />
+              )}
+              <span className={i <= index ? "font-semibold text-[#231915]" : "text-[#A08A7E]"}>{stage}</span>
+            </li>
+          ))}
+        </ol>
+      )}
     </div>
   );
 };

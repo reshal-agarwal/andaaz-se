@@ -214,21 +214,27 @@ def get_recipe_dynamodb(settings: Settings, recipe_id: str) -> dict[str, Any] | 
     return json.loads(item["payload_json"])
 
 
+def _polly_mp3(polly: Any, text: str, lang: str) -> tuple[bytes, str]:
+    """Kajal (neural, natural Hindi + Indian English); fall back to Aditi (standard) if neural fails."""
+    for voice, engine in (("Kajal", "neural"), ("Aditi", "standard")):
+        try:
+            resp = polly.synthesize_speech(
+                Text=text, OutputFormat="mp3", VoiceId=voice, Engine=engine, LanguageCode=lang
+            )
+            return resp["AudioStream"].read(), voice
+        except Exception:
+            if voice == "Aditi":
+                raise
+    raise RuntimeError("unreachable")
+
+
 def synthesize_speech_polly(
     settings: Settings, text: str, language_code: str = "en-IN", recipe_key_hint: str = "step"
 ) -> tuple[str, str, str]:
     """Synthesize Hindi/Indian-English voice narration via Amazon Polly and cache MP3 in S3."""
     session = get_boto_session(settings)
     polly = session.client("polly")
-    voice_id = "Aditi" if language_code in {"hi-IN", "en-IN"} else settings.polly_voice_id
-
-    resp = polly.synthesize_speech(
-        Text=text[:2800],
-        OutputFormat="mp3",
-        VoiceId=voice_id,
-        LanguageCode="hi-IN" if language_code == "hi-IN" else "en-IN",
-    )
-    audio_bytes = resp["AudioStream"].read()
+    audio_bytes, voice_id = _polly_mp3(polly, text[:2800], "hi-IN" if language_code == "hi-IN" else "en-IN")
     s3_key = f"audio/{recipe_key_hint}-{int(time.time())}.mp3"
     s3_uri = upload_bytes_to_s3(settings, s3_key, audio_bytes, "audio/mpeg")
     return base64.b64encode(audio_bytes).decode("ascii"), voice_id, s3_uri
@@ -323,10 +329,11 @@ def synthesize_long_speech_polly(settings: Settings, chunks: list[str], language
     polly = session.client("polly")
     lang = "hi-IN" if language_code == "hi-IN" else "en-IN"
     audio = bytearray()
+    voice = "Kajal"
     for chunk in chunks:
-        resp = polly.synthesize_speech(Text=chunk, OutputFormat="mp3", VoiceId="Aditi", LanguageCode=lang)
-        audio.extend(resp["AudioStream"].read())
-    return upload_bytes_to_s3(settings, s3_key, bytes(audio), "audio/mpeg"), "Aditi"
+        mp3, voice = _polly_mp3(polly, chunk, lang)
+        audio.extend(mp3)
+    return upload_bytes_to_s3(settings, s3_key, bytes(audio), "audio/mpeg"), voice
 
 
 def get_nova_reel_clip(settings: Settings, invocation_arn: str) -> dict[str, Any]:
