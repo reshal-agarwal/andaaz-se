@@ -1,4 +1,5 @@
 import type {
+  AgentTraceEvent,
   AskKitchenResponse,
   AwsStatus,
   AlignedStep,
@@ -102,23 +103,42 @@ export async function uploadVideoToPresignedUrl(uploadUrl: string, file: File): 
   }
 }
 
-export async function analyzeCookingVideo(payload: {
-  dish_hint: string;
-  video_s3_uri?: string | null;
-  custom_transcript?: string | null;
-  captured_frames_base64?: string[];
-  use_demo?: boolean;
-}): Promise<RecipeResult> {
-  const res = await fetch(`${API_BASE}/analyze`, {
+export async function analyzeCookingVideo(
+  payload: {
+    dish_hint: string;
+    video_s3_uri?: string | null;
+    custom_transcript?: string | null;
+    captured_frames_base64?: string[];
+    use_demo?: boolean;
+  },
+  onTrace?: (event: AgentTraceEvent) => void
+): Promise<RecipeResult> {
+  // Streamed NDJSON: one line per pipeline stage, then the recipe (or an error).
+  const res = await fetch(`${API_BASE}/analyze/stream`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) {
+  if (!res.ok || !res.body) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err.detail || "Analysis pipeline failed");
   }
-  return res.json();
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (value) buffer += value;
+    const lines = buffer.split("\n");
+    buffer = done ? "" : lines.pop() ?? "";
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      const msg = JSON.parse(line);
+      if (msg.type === "trace") onTrace?.(msg.event as AgentTraceEvent);
+      else if (msg.type === "result") return msg.recipe as RecipeResult;
+      else if (msg.type === "error") throw new Error(msg.message || "Analysis pipeline failed");
+    }
+    if (done) throw new Error("The analysis ended without a recipe. Please try again.");
+  }
 }
 
 export async function askKitchenAssistant(payload: {
