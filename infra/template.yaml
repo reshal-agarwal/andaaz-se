@@ -59,10 +59,8 @@ Resources:
       FunctionUrlConfig:
         AuthType: NONE
         InvokeMode: RESPONSE_STREAM
-        Cors:
-          AllowOrigins: [!Ref FrontendOrigin]
-          AllowMethods: ['*']
-          AllowHeaders: ['content-type']
+        # No Function URL CORS: FastAPI's CORSMiddleware answers it (FRONTEND_ORIGIN). Both
+        # would send Access-Control-Allow-Origin twice, which browsers reject.
       Environment:
         Variables:
           AWS_LAMBDA_EXEC_WRAPPER: /opt/bootstrap
