@@ -131,7 +131,7 @@ export const UploadPage: React.FC = () => {
 };
 
 const SAMPLE_COMMENTARY =
-  "Kadhai garam karo aur thoda sa ghee daal do.\nAb laal gajar tez aanch par bhoono jab tak paani sookh na jaaye.\nAb andaaz se doodh daalo bas itna ki gajar doob jaye.\nEk chutki elaichi aur cheeni daal ke ghee chhodne tak pakao.";
+  "Kadhai garam karo aur thoda sa ghee daal do.\nAb laal gajar tez aanch par bhoono jab tak paani sookh na jaaye.\nAb andaaz se doodh daalo bas itna ki gajar doob jaye.\nEk chutki elaichi aur swad anusar cheeni daal ke ghee chhodne tak pakao.";
 
 export const CommentaryPage: React.FC = () => {
   const { analyzing, analyzeTranscript } = useApp();

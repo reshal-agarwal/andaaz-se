@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import time
 import uuid
 from datetime import datetime, timezone
@@ -20,7 +21,7 @@ from .aws_clients import (
     upload_bytes_to_s3,
 )
 from .config import Settings
-from .andaaz_lookup import convert_cue
+from .andaaz_lookup import Conversion, convert_phrase
 from .demo_data import get_demo_recipe
 from .schemas import (
     AgentTraceEvent,
@@ -43,6 +44,8 @@ from .tools.transcribe_tool import (
     transcribe_cooking_video_tool,
 )
 from .tools.vision_tool import analyze_cooking_visuals_tool, decode_base64_frames
+
+logger = logging.getLogger(__name__)
 
 TraceCallback = Callable[[AgentTraceEvent], None]
 
@@ -264,14 +267,42 @@ def _mock_custom_transcript_recipe(req: AnalyzeVideoRequest, settings: Settings)
         {"start_sec": float(i * 15), "end_sec": float((i + 1) * 15), "text": line}
         for i, line in enumerate(lines)
     ]
+    recipe = _recipe_from_words(req, segments, req.custom_transcript)
+    _store_recipe_in_vault(recipe, settings)
+    return recipe
+
+
+def _convert_segment(text: str, phrases: list[str]) -> list[Conversion]:
+    """Convert a line's vague phrases, keeping one amount per ingredient so they can't contradict."""
+    kept: list[Conversion] = []
+    measured: set[str] = set()
+    for phrase in phrases:
+        for cv in convert_phrase(phrase, text):
+            if cv.exact_quantity and cv.ingredient:
+                if cv.ingredient in measured:
+                    cv.exact_quantity = None
+                measured.add(cv.ingredient)
+            kept.append(cv)
+    return kept
+
+
+def _recipe_from_words(
+    req: AnalyzeVideoRequest, segments: list[dict[str, Any]], raw_transcript: str
+) -> RecipeResult:
+    """Build a recipe from Dadi's words alone, using standard kitchen measures (no AI model)."""
     vague_cues = detect_vague_andaaz_cues(segments)
+    visual_note = (
+        "The video couldn't be checked: converted from her words only."
+        if req.video_s3_uri
+        else "No video yet: converted from her words only."
+    )
 
     steps: list[AlignedStep] = []
     ingredients: list[IngredientItem] = []
     seen_ingredients: set[str] = set()
     for idx, seg in enumerate(segments, start=1):
         seg_cues = [c for c in vague_cues if c.start_sec == seg["start_sec"]]
-        convs = [convert_cue(c.phrase, seg["text"]) for c in seg_cues]
+        convs = _convert_segment(seg["text"], [c.phrase for c in seg_cues])
         qty_lines = [
             f"{cv.ingredient or 'Use'}: {cv.exact_quantity} ({cv.metric}) for \"{cv.cue}\""
             for cv in convs
@@ -302,7 +333,7 @@ def _mock_custom_transcript_recipe(req: AnalyzeVideoRequest, settings: Settings)
                 timestamp_label=f"{format_timestamp_mmss(seg['start_sec'])} – {format_timestamp_mmss(seg['end_sec'])}",
                 what_dadi_said=seg["text"],
                 vague_cue_detected=", ".join(c.phrase for c in seg_cues) or None,
-                what_dadi_did_visually="No video yet: converted from her words only.",
+                what_dadi_did_visually=visual_note,
                 exact_translation="; ".join(qty_lines) or seg["text"],
                 visual_doneness_cue=doneness or "Move on once this addition is fully mixed in.",
                 beginner_warning=(
@@ -313,15 +344,19 @@ def _mock_custom_transcript_recipe(req: AnalyzeVideoRequest, settings: Settings)
             )
         )
 
-    recipe = RecipeResult(
+    return RecipeResult(
         recipe_id=f"custom-{uuid.uuid4().hex[:8]}",
         dish_name=req.dish_hint or "Dadi's Home Recipe",
-        subtitle="Converted from Dadi's words with standard kitchen measures. Add a video to check them against her pours.",
+        subtitle=(
+            "Converted from Dadi's words with standard kitchen measures. The video couldn't be checked this time."
+            if req.video_s3_uri
+            else "Converted from Dadi's words with standard kitchen measures. Add a video to check them against her pours."
+        ),
         servings=4,
         total_time_minutes=max(10, sum(st.estimated_duration_min for st in steps)),
         mode="mock",
         video_s3_uri=req.video_s3_uri,
-        raw_transcript=req.custom_transcript,
+        raw_transcript=raw_transcript,
         vague_cues_resolved=len(vague_cues),
         detected_visual_objects=[],
         aws_services_used=["Offline andaaz converter (sample mode)"],
@@ -347,8 +382,6 @@ def _mock_custom_transcript_recipe(req: AnalyzeVideoRequest, settings: Settings)
             ),
         ],
     )
-    _store_recipe_in_vault(recipe, settings)
-    return recipe
 
 
 def run_recipe_alignment_pipeline(
@@ -419,7 +452,13 @@ def run_recipe_alignment_pipeline(
         trace.running(
             "2. Hinglish Speech-to-Text", "Amazon Transcribe (hi-IN + en-IN)", "Listening to Dadi's commentary…"
         )
-        transcribe_out = transcribe_cooking_video_tool(req.video_s3_uri)
+        try:
+            transcribe_out = transcribe_cooking_video_tool(req.video_s3_uri)
+        except Exception as exc:
+            logger.exception("Amazon Transcribe failed")
+            raise RuntimeError(
+                "We couldn't listen to this video right now. Please use \"Type her words\" to make the recipe instead."
+            ) from exc
         segments = transcribe_out["segments"]
         raw_transcript = transcribe_out["full_transcript"]
         vague_cues = transcribe_out["vague_cues"]
@@ -536,15 +575,45 @@ def run_recipe_alignment_pipeline(
             f"Flagged Vague Hinglish Cues:\n{json.dumps(vague_cues, ensure_ascii=False)}\n\n"
             + RECIPE_ALIGNMENT_PROMPT
         )
-        llm_text = converse_bedrock_multimodal(
-            settings=settings,
-            prompt_text=prompt,
-            video_s3_uri=req.video_s3_uri,
-            images_bytes=frames_bytes,
-            system_prompt="You are Andaaz Se, a precise multimodal Indian cooking recipe translator.",
-            max_tokens=3000,
-        )
-        parsed_recipe = extract_json_object(llm_text)
+        try:
+            llm_text = converse_bedrock_multimodal(
+                settings=settings,
+                prompt_text=prompt,
+                video_s3_uri=req.video_s3_uri,
+                images_bytes=frames_bytes,
+                system_prompt="You are Andaaz Se, a precise multimodal Indian cooking recipe translator.",
+                max_tokens=3000,
+            )
+            parsed_recipe = extract_json_object(llm_text)
+        except Exception as exc:
+            # No model available: give a usable recipe from her words, labelled "estimated",
+            # instead of an error page. The trace records that Bedrock did not run.
+            logger.exception("Bedrock alignment failed; using the offline converter")
+            trace.append(
+                AgentTraceEvent(
+                    step=step4,
+                    service=f"Amazon Bedrock ({settings.bedrock_model_id})",
+                    status="error",
+                    duration_ms=int((time.perf_counter() - t2) * 1000),
+                    summary=f"Bedrock unavailable ({type(exc).__name__}); using standard kitchen measures instead.",
+                )
+            )
+            recipe = _recipe_from_words(req, segments, raw_transcript)
+            recipe.detected_visual_objects = detected_objects
+            recipe.aws_services_used = [*services_used, "Offline andaaz converter"]
+            t_save = time.perf_counter()
+            saved, save_msg = _store_recipe_in_vault(recipe, settings)
+            trace.append(
+                AgentTraceEvent(
+                    step="5. Persist Recipe Vault",
+                    service="Amazon DynamoDB" if saved else "Local Recipe Vault",
+                    status="completed",
+                    duration_ms=int((time.perf_counter() - t_save) * 1000),
+                    summary=save_msg,
+                )
+            )
+            recipe.agent_trace = list(trace)
+            return recipe
         services_used.append(f"Amazon Bedrock ({settings.bedrock_model_id})")
         trace.append(
             AgentTraceEvent(

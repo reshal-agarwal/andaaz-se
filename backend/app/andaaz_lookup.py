@@ -25,7 +25,7 @@ _INGREDIENTS: list[tuple[str, str, str]] = [
     (r"mirch|chilli|chili|मिर्च", "Red chilli powder", "spice"),
     (r"jeera|cumin|जीरा", "Cumin seeds", "spice"),
     (r"garam masala|गरम मसाला", "Garam masala", "spice"),
-    (r"hing|heeng|हींग", "Asafoetida (hing)", "pinch_only"),
+    (r"\bhing\b|\bheeng\b|हींग", "Asafoetida (hing)", "pinch_only"),
     (r"kaju|badam|kishmish|nuts|काजू|बादाम|किशमिश", "Dry fruits", "nuts"),
     (r"dhaniya|coriander|धनिया", "Coriander leaves", "herb"),
 ]
@@ -74,6 +74,7 @@ _QUANTITIES: dict[tuple[str, str], tuple[str, str]] = {
 }
 
 _DONENESS: dict[str, str] = {
+    "doob": "The liquid sits just level with the top of the food.",
     "sookh": "Drag a spatula through the centre: no liquid should flow back into the gap.",
     "chhod": "Shiny beads of ghee/oil appear at the pan edges and the mixture pulls away from the sides.",
     "mawa": "Thick, grainy and holds its shape on the spatula; it leaves the sides of the pan.",
@@ -105,18 +106,47 @@ def canonical_cue(phrase: str) -> str | None:
     return None
 
 
-def find_ingredient(utterance: str) -> tuple[str, str] | None:
+# Words that end one instruction and start the next ("ghee daalo aur namak…").
+_CLAUSE_BREAK = re.compile(_nfc(r"[,;.!?।]|\b(?:aur|phir|and|then)\b|(?<!\S)(?:और|फिर)(?!\S)"))
+
+
+def find_ingredient(utterance: str, start: int = 0, end: int = 0) -> tuple[str, str] | None:
+    """The ingredient a phrase at utterance[start:end] refers to.
+
+    Hinglish puts the amount before the noun ("thoda sa ghee"), so look right after the
+    phrase first, then before it ("namak swad anusar"), staying in the same clause if possible.
+    """
     u = _nfc(utterance.lower())
-    for pat, name, cls in _INGREDIENTS:
-        if re.search(_nfc(pat), u):
-            return name, cls
-    return None
+    found = [(m.start(), name, cls) for pat, name, cls in _INGREDIENTS for m in re.finditer(_nfc(pat), u)]
+    if not found:
+        return None
+    breaks = [m.start() for m in _CLAUSE_BREAK.finditer(u)]
+    clause_start = max((b for b in breaks if b < start), default=-1)
+    clause_end = min((b for b in breaks if b >= end), default=len(u))
+
+    def rank(item: tuple[int, str, str]) -> tuple[bool, bool, int]:
+        pos = item[0]
+        return (not clause_start < pos < clause_end, pos < start, abs(pos - start))
+
+    _, name, cls = min(found, key=rank)
+    return name, cls
 
 
-def convert_cue(phrase: str, utterance: str) -> Conversion:
-    """Turn one vague phrase (in the context of its sentence) into a concrete instruction."""
-    key = canonical_cue(phrase) or "andaaz"
-    ing = find_ingredient(utterance)
+def convert_phrase(phrase: str, utterance: str) -> list[Conversion]:
+    """Convert every occurrence of a phrase ("thoda sa ghee aur thoda sa namak" has two)."""
+    starts = [m.start() for m in re.finditer(re.escape(_nfc(phrase.lower())), _nfc(utterance.lower()))]
+    return [convert_cue(phrase, utterance, at) for at in starts or [0]]
+
+
+def convert_cue(phrase: str, utterance: str, at: int | None = None) -> Conversion:
+    """Turn one vague phrase (in the context of its sentence) into a concrete instruction.
+
+    A phrase that isn't a known amount ("jab tak") gets no quantity, rather than a made-up one.
+    """
+    key = canonical_cue(phrase) or ""
+    if at is None:
+        at = max(0, _nfc(utterance.lower()).find(_nfc(phrase.lower())))
+    ing = find_ingredient(utterance, at, at + len(_nfc(phrase)))
     name, cls = ing if ing else (None, "*")
     qty = _QUANTITIES.get((key, cls)) or _QUANTITIES.get((key, "*"))
     return Conversion(

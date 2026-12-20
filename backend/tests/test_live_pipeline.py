@@ -76,3 +76,31 @@ def test_boto_session_keeps_session_token():
     s = Settings(aws_access_key_id="AKIA", aws_secret_access_key="sec", aws_session_token="tok", aws_region="ap-south-1")
     creds = get_boto_session(s).get_credentials()
     assert creds.token == "tok" and creds.access_key == "AKIA"
+
+
+def _raise(*_, **__):
+    raise RuntimeError("Operation not allowed")
+
+
+def test_bedrock_outage_falls_back_to_standard_measures(monkeypatch):
+    saved = []
+    monkeypatch.setattr(agent, "converse_bedrock_multimodal", _raise)
+    monkeypatch.setattr(agent, "save_recipe_dynamodb", lambda s, r: saved.append(r))
+    events = []
+    req = AnalyzeVideoRequest(dish_hint="Halwa", custom_transcript="Thoda sa ghee daalo")
+    recipe = agent.run_recipe_alignment_pipeline(req, LIVE, on_event=events.append)
+
+    assert "2 tbsp" in recipe.steps[0].exact_translation
+    assert recipe.steps[0].measure_basis == "estimated" and recipe.steps[0].evidence_sec is None
+    assert not any("Bedrock" in s for s in recipe.aws_services_used)
+    assert any(e.status == "error" and "Bedrock unavailable" in e.summary for e in recipe.agent_trace)
+    assert events[-1].step == "5. Persist Recipe Vault"
+    assert len(saved) == 1
+
+
+def test_transcribe_outage_gives_a_friendly_error(monkeypatch):
+    import pytest
+
+    monkeypatch.setattr(agent, "transcribe_cooking_video_tool", _raise)
+    with pytest.raises(RuntimeError, match="Type her words"):
+        agent.run_recipe_alignment_pipeline(AnalyzeVideoRequest(video_s3_uri="s3://b/v.mp4"), LIVE)

@@ -23,3 +23,19 @@ def test_canonical_cue_order():
     assert canonical_cue("dheemi aanch") == "low"
     assert canonical_cue("ghee chhodne") == "chhod"
     assert canonical_cue("unknown words") is None
+
+
+def test_amount_goes_with_the_nearest_ingredient():
+    line = "Ek chutki elaichi aur swad anusar cheeni daal ke ghee chhodne tak pakao."
+    assert convert_cue("Ek chutki", line).ingredient == "Cardamom powder"
+    assert convert_cue("swad anusar", line).ingredient == "Sugar"
+    assert convert_cue("swad anusar", "namak swad anusar aur mirch daalo").ingredient == "Salt"
+
+
+def test_devanagari_amount_goes_with_the_nearest_ingredient():
+    line = "एक चुटकी इलायची और घी डालो"
+    assert convert_cue("एक चुटकी", line).ingredient == "Cardamom powder"
+
+
+def test_unknown_phrase_never_invents_a_quantity():
+    assert convert_cue("jab tak", "gajar bhoono jab tak paani sookh na jaaye").exact_quantity is None
