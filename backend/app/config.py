@@ -20,7 +20,7 @@ class Settings(BaseSettings):
     nova_reel_model_id: str = "amazon.nova-reel-v1:1"
     transcribe_languages: str = "hi-IN,en-IN"
     dynamodb_table_name: str = "andaaz-se-recipes"
-    polly_voice_id: str = "Aditi"
+    polly_voice_id: str = "Kajal"
     sns_topic_arn: str = ""
     backend_port: int = 8000
     frontend_origin: str = "http://localhost:5173"
