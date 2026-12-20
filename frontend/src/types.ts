@@ -13,6 +13,8 @@ export interface AlignedStep {
   heat_level: "Low" | "Medium-Low" | "Medium" | "Medium-High" | "High";
   estimated_duration_min: number;
   frame_preview_url?: string | null;
+  measure_basis?: "seen_in_video" | "heard" | "estimated";
+  evidence_sec?: number | null;
 }
 
 export interface IngredientItem {

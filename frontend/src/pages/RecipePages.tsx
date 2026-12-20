@@ -20,6 +20,7 @@ import { navigate } from "../router";
 import type { AskKitchenResponse } from "../types";
 import { Card, PageHeader } from "../components/Layout";
 import { AndaazDecoderCards } from "../components/AndaazDecoderCards";
+import { BeforeAfterStrip } from "../components/BeforeAfterStrip";
 import { SyncedTimelinePlayer } from "../components/SyncedTimelinePlayer";
 import { ErrorBanner, PrimaryButton, SecondaryButton } from "./shared";
 import { CountUp, Reveal, Tilt, fireConfetti } from "../components/Motion";
@@ -126,6 +127,8 @@ export const RecipePage: React.FC = () => {
           </Reveal>
         ))}
       </div>
+
+      <BeforeAfterStrip steps={recipe.steps} activeStep={activeStep} onSelectStep={setActiveStep} />
 
       <div className="space-y-6">
         <SyncedTimelinePlayer
