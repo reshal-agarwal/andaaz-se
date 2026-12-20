@@ -5,12 +5,10 @@ Description: >
   for WeMakeDevs x AWS Builder Center Bharat Builds Tour.
 
 Parameters:
-  BucketName:
-    Type: String
-    Default: andaaz-se-kitchen-media-prod
   BedrockModelId:
     Type: String
     Default: us.amazon.nova-pro-v1:0
+    Description: Cross-region inference profile for the deploy region (apac.amazon.nova-pro-v1:0 in ap-south-1)
   FrontendOrigin:
     Type: String
     Default: http://localhost:5173
@@ -20,7 +18,8 @@ Resources:
   KitchenMediaBucket:
     Type: AWS::S3::Bucket
     Properties:
-      BucketName: !Ref BucketName
+      # Account + region suffix keeps the globally unique bucket name free in any account/region
+      BucketName: !Sub andaaz-se-media-${AWS::AccountId}-${AWS::Region}
       CorsConfiguration:
         CorsRules:
           - AllowedHeaders: ['*']
