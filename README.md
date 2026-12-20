@@ -3,7 +3,7 @@
 > Dadi says *"thoda sa ghee"* and pours from a katori without a word.
 > Andaaz Se watches the video, hears the Hinglish, and tells a first-timer: **3 tbsp (45 ml) — seen in the video at 00:07.**
 
-**Live app:** _TODO: Amplify URL_ · **Demo video:** _TODO: YouTube link_ · Built for WeMakeDevs × AWS Builder Center, Bharat Builds Tour (Winter Hacks, Dec 2026)
+**Live app:** https://main.d9j0mzqz3idj3.amplifyapp.com (AWS Mumbai, ap-south-1) · **Demo video:** _TODO: YouTube link_ · Built for WeMakeDevs × AWS Builder Center, Bharat Builds Tour (Winter Hacks, Dec 2026)
 
 ![Dadi said → you measure](docs/recipe-dadi-said-you-measure.png)
 

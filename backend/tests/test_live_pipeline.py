@@ -68,3 +68,11 @@ def test_tool_trace_hook_records_calls():
     assert hook.calls == 1
     assert log[0].status == "running" and "3 items" in log[0].summary
     assert log[1].status == "completed" and "2 visual observations" in log[1].summary
+
+
+def test_boto_session_keeps_session_token():
+    from app.aws_clients import get_boto_session
+
+    s = Settings(aws_access_key_id="AKIA", aws_secret_access_key="sec", aws_session_token="tok", aws_region="ap-south-1")
+    creds = get_boto_session(s).get_credentials()
+    assert creds.token == "tok" and creds.access_key == "AKIA"

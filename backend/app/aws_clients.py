@@ -16,10 +16,13 @@ from .config import Settings
 
 def get_boto_session(settings: Settings) -> boto3.Session:
     """Create a boto3 Session using configured credentials or default AWS profile."""
-    if settings.has_aws_credentials:
+    # Explicit keys only when both are set; on Lambda these come from the role and need the
+    # session token too. Otherwise let boto3's default chain (profile, SSO, role) resolve them.
+    if settings.aws_access_key_id.strip() and settings.aws_secret_access_key.strip():
         return boto3.Session(
             aws_access_key_id=settings.aws_access_key_id,
             aws_secret_access_key=settings.aws_secret_access_key,
+            aws_session_token=settings.aws_session_token or None,
             region_name=settings.aws_region,
         )
     return boto3.Session(region_name=settings.aws_region)
