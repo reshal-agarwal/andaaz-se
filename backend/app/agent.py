@@ -12,6 +12,7 @@ from typing import Any, Callable
 from .aws_clients import (
     converse_bedrock_multimodal,
     detect_frame_objects_rekognition,
+    get_boto_session,
     get_recipe_dynamodb,
     list_recipes_dynamodb,
     publish_recipe_sns,
@@ -516,7 +517,7 @@ def run_recipe_alignment_pipeline(
         from .agent_hooks import ToolTraceHook
 
         if req.video_s3_uri:
-            model = BedrockModel(model_id=settings.bedrock_model_id, region_name=settings.aws_region)
+            model = BedrockModel(model_id=settings.bedrock_model_id, boto_session=get_boto_session(settings))
             tool_hook = ToolTraceHook(trace)
             strands_agent = Agent(
                 model=model,
