@@ -6,7 +6,7 @@ import json
 import time
 import uuid
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
 
 from .aws_clients import (
     converse_bedrock_multimodal,
@@ -43,6 +43,29 @@ from .tools.transcribe_tool import (
     transcribe_cooking_video_tool,
 )
 from .tools.vision_tool import analyze_cooking_visuals_tool, decode_base64_frames
+
+TraceCallback = Callable[[AgentTraceEvent], None]
+
+
+class _TraceLog(list):  # type: ignore[type-arg]
+    """A trace list that also streams every appended event to the caller (for live progress)."""
+
+    def __init__(self, on_event: TraceCallback | None = None) -> None:
+        super().__init__()
+        self._on_event = on_event
+
+    def append(self, event: AgentTraceEvent) -> None:  # type: ignore[override]
+        super().append(event)
+        self.emit(event)
+
+    def emit(self, event: AgentTraceEvent) -> None:
+        if self._on_event:
+            self._on_event(event)
+
+    def running(self, step: str, service: str, summary: str) -> None:
+        """Announce a slow stage before it starts; not stored in the final trace."""
+        self.emit(AgentTraceEvent(step=step, service=service, status="running", duration_ms=0, summary=summary))
+
 
 # In-memory fallback vault when USE_MOCK_AWS=true (mirrors Amazon DynamoDB)
 _MOCK_RECIPE_VAULT: dict[str, tuple[str, RecipeResult]] = {}
@@ -314,7 +337,9 @@ def _mock_custom_transcript_recipe(req: AnalyzeVideoRequest, settings: Settings)
     return recipe
 
 
-def run_recipe_alignment_pipeline(req: AnalyzeVideoRequest, settings: Settings) -> RecipeResult:
+def run_recipe_alignment_pipeline(
+    req: AnalyzeVideoRequest, settings: Settings, on_event: TraceCallback | None = None
+) -> RecipeResult:
     """
     Execute the full Andaaz Se multi-AWS pipeline:
     1. Amazon S3 (video + uploaded keyframes)
@@ -324,14 +349,18 @@ def run_recipe_alignment_pipeline(req: AnalyzeVideoRequest, settings: Settings) 
     5. Amazon DynamoDB (persistent Family Recipe Vault)
     """
     if settings.use_mock_aws or req.use_demo:
-        return _mock_custom_transcript_recipe(req, settings)
+        result = _mock_custom_transcript_recipe(req, settings)
+        for ev in result.agent_trace:
+            if on_event:
+                on_event(ev)
+        return result
 
     if not settings.has_aws_credentials:
         raise RuntimeError(
             "USE_MOCK_AWS is false, but AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY are empty in .env."
         )
 
-    trace: list[AgentTraceEvent] = []
+    trace = _TraceLog(on_event)
     services_used: list[str] = ["Amazon S3"]
     frames_bytes = decode_base64_frames(req.captured_frames_base64)
     recipe_id = f"aws-{uuid.uuid4().hex[:8]}"
@@ -373,6 +402,9 @@ def run_recipe_alignment_pipeline(req: AnalyzeVideoRequest, settings: Settings) 
     else:
         if not req.video_s3_uri:
             raise ValueError("video_s3_uri is required for live AWS Transcribe pipeline.")
+        trace.running(
+            "2. Hinglish Speech-to-Text", "Amazon Transcribe (hi-IN + en-IN)", "Listening to Dadi's commentary…"
+        )
         transcribe_out = transcribe_cooking_video_tool(req.video_s3_uri)
         segments = transcribe_out["segments"]
         raw_transcript = transcribe_out["full_transcript"]
@@ -416,6 +448,11 @@ def run_recipe_alignment_pipeline(req: AnalyzeVideoRequest, settings: Settings) 
             )
 
     # Step 4: Strands Agent + Amazon Bedrock Nova Pro alignment
+    trace.running(
+        "4. Strands Multimodal Agent",
+        f"Strands Agents + Bedrock ({settings.bedrock_model_id})",
+        f"Watching the video around {len(vague_cues)} vague cues to measure what Dadi actually did…",
+    )
     t1 = time.perf_counter()
     used_strands = False
     try:
@@ -512,6 +549,7 @@ def run_recipe_alignment_pipeline(req: AnalyzeVideoRequest, settings: Settings) 
             summary=ddb_msg,
         )
     )
+    trace.emit(recipe.agent_trace[-1])
     return recipe
 
 

@@ -20,3 +20,17 @@ def test_sample_mode_custom_transcript_is_concrete():
     assert "2 tbsp" in data["steps"][0]["exact_translation"]
     assert data["steps"][1]["heat_level"] == "Low"
     assert "Stage" not in data["steps"][0]["title"]
+
+
+def test_analyze_stream_emits_trace_then_result():
+    import json
+
+    client = TestClient(app)
+    with client.stream(
+        "POST", "/api/analyze/stream", json={"dish_hint": "Chai", "custom_transcript": "Thoda sa doodh daalo"}
+    ) as resp:
+        assert resp.status_code == 200
+        items = [json.loads(line) for line in resp.iter_lines() if line]
+    assert items[0]["type"] == "trace"
+    assert items[-1]["type"] == "result"
+    assert items[-1]["recipe"]["ingredients"][0]["name"] == "Milk"
