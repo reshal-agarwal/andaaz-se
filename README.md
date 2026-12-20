@@ -3,7 +3,7 @@
 > Dadi says *"thoda sa ghee"* and pours from a katori without a word.
 > Andaaz Se watches the video, hears the Hinglish, and tells a first-timer: **3 tbsp (45 ml) — seen in the video at 00:07.**
 
-**Live app:** https://main.d9j0mzqz3idj3.amplifyapp.com (AWS Mumbai, ap-south-1) · **Demo video:** _TODO: YouTube link_ · Built for WeMakeDevs × AWS Builder Center, Bharat Builds Tour (Winter Hacks, Dec 2026)
+**Demo video:** linked in our Winter Hacks submission · Built from scratch during WeMakeDevs × AWS Builder Center, Bharat Builds Tour: Winter Hacks (Dec 17–20, 2026)
 
 ![Dadi said → you measure](docs/recipe-dadi-said-you-measure.png)
 
@@ -79,6 +79,20 @@ The tests cover Devanagari and Hinglish cue detection, the offline converter, th
 - Transcribe's Hindi model sometimes mishears kitchen words. The cue detector tolerates common spelling variants, not every one.
 - Sample mode never claims to have seen anything: its measures are standard conversions.
 
-## AI disclosure
+## Where AWS fits
 
-Parts of this codebase were written with AI coding assistants and reviewed by the team.
+- **Amazon S3:** the browser uploads Dadi's video directly with a presigned URL; transcripts and audio are stored here too.
+- **Amazon Transcribe:** Hindi + English speech-to-text with word-level timestamps.
+- **Strands Agents (AWS open source) + Amazon Bedrock Nova Pro:** the agent watches the video around each vague phrase and returns measured steps with evidence.
+- **AWS Lambda (Function URL, Lambda Web Adapter), deployed with the AWS SAM CLI:** runs the FastAPI backend and streams progress to the UI.
+- **Amazon DynamoDB:** the family recipe vault. **Amazon Polly:** hands-free read-aloud in Hindi / Indian English. **AWS Amplify:** hosts the frontend.
+
+## AI tools used
+
+As the Winter Hacks rules require, the AI coding tools used to build this project:
+
+- **Claude Code** (Anthropic, Claude Opus 5.5): code changes, tests, deployment scripts and documentation, reviewed by the team.
+
+## Credits
+
+Built on open-source software used under their licences: [Strands Agents SDK](https://github.com/strands-agents/sdk-python), [AWS Lambda Web Adapter](https://github.com/aws/aws-lambda-web-adapter), [FastAPI](https://fastapi.tiangolo.com), [Pydantic](https://docs.pydantic.dev), [boto3](https://github.com/boto/boto3), [React](https://react.dev), [Vite](https://vite.dev), [Tailwind CSS](https://tailwindcss.com) and [Lucide icons](https://lucide.dev). The suggested idea "Andaaz Se" comes from the Winter Hacks project ideas list. Everything else was written by the team during the event.
