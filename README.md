@@ -26,6 +26,8 @@ Recipe-from-video tools work from audio only, so they copy "a little ghee" strai
 
 ## How it works
 
+Full technical documentation, with architecture, sequence and data-model diagrams: [docs/TECHNICAL.md](docs/TECHNICAL.md).
+
 ```mermaid
 flowchart LR
     UI["React app<br/>(Amplify)"] -->|presigned PUT| S3[(Amazon S3)]
