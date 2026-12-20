@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     use_mock_aws: bool = True
     aws_access_key_id: str = ""
     aws_secret_access_key: str = ""
+    aws_session_token: str = ""  # set by Lambda (role credentials) and by temporary keys
     aws_region: str = "us-east-1"
     s3_bucket_name: str = "andaaz-se-kitchen-media"
     bedrock_model_id: str = "us.amazon.nova-pro-v1:0"
