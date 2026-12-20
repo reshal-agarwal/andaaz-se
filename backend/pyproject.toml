@@ -1,0 +1,25 @@
+[project]
+name = "andaaz-se-backend"
+version = "0.1.0"
+description = "Andaaz Se: Multimodal Audio-Visual Cooking Recipe Extractor using AWS S3, Amazon Transcribe, Amazon Bedrock, and Strands Agents"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "pydantic>=2.9.0",
+    "pydantic-settings>=2.6.0",
+    "python-dotenv>=1.0.1",
+    "python-multipart>=0.0.12",
+    "boto3>=1.35.0",
+    "strands-agents>=0.1.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+    "httpx>=0.27.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

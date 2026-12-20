@@ -1,0 +1,88 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Andaaz Se — Serverless AWS Infrastructure (S3, DynamoDB, SNS, API Gateway + Lambda)
+  for WeMakeDevs x AWS Builder Center Bharat Builds Tour.
+
+Parameters:
+  BucketName:
+    Type: String
+    Default: andaaz-se-kitchen-media-prod
+  BedrockModelId:
+    Type: String
+    Default: us.amazon.nova-pro-v1:0
+
+Resources:
+  KitchenMediaBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Ref BucketName
+      CorsConfiguration:
+        CorsRules:
+          - AllowedHeaders: ['*']
+            AllowedMethods: [GET, PUT, POST, HEAD]
+            AllowedOrigins: ['*']
+            MaxAge: 3000
+
+  RecipeVaultTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: andaaz-se-recipes
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: recipe_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: recipe_id
+          KeyType: HASH
+
+  FamilyRecipesTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: andaaz-se-family-recipes
+
+  AndaazSeApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: run.sh
+      Runtime: python3.12
+      MemorySize: 1024
+      Timeout: 120
+      Environment:
+        Variables:
+          USE_MOCK_AWS: 'false'
+          S3_BUCKET_NAME: !Ref KitchenMediaBucket
+          DYNAMODB_TABLE_NAME: !Ref RecipeVaultTable
+          SNS_TOPIC_ARN: !Ref FamilyRecipesTopic
+          BEDROCK_MODEL_ID: !Ref BedrockModelId
+      Policies:
+        - S3FullAccessPolicy:
+            BucketName: !Ref KitchenMediaBucket
+        - DynamoDBCrudPolicy:
+            TableName: !Ref RecipeVaultTable
+        - SNSPublishMessagePolicy:
+            TopicName: !GetAtt FamilyRecipesTopic.TopicName
+        - Statement:
+            - Effect: Allow
+              Action:
+                - transcribe:*
+                - bedrock:*
+                - rekognition:DetectLabels
+                - polly:SynthesizeSpeech
+                - translate:TranslateText
+              Resource: '*'
+      Events:
+        ProxyApi:
+          Type: HttpApi
+          Properties:
+            Path: /{proxy+}
+            Method: ANY
+
+Outputs:
+  MediaBucketName:
+    Value: !Ref KitchenMediaBucket
+  RecipeVaultTableName:
+    Value: !Ref RecipeVaultTable
+  FamilyRecipesTopicArn:
+    Value: !Ref FamilyRecipesTopic
